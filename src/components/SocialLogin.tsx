@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { useToast } from '@/components/ui/use-toast'
 import { FcGoogle } from 'react-icons/fc'
+import { buildAuthCallbackUrl } from '@/lib/auth/redirect'
 
 /**
  * SocialLogin Component
@@ -30,7 +31,7 @@ import { FcGoogle } from 'react-icons/fc'
  * <SocialLogin />
  * ```
  */
-export function SocialLogin() {
+export function SocialLogin({ redirectTo }: { redirectTo?: string | null } = {}) {
 	const [isLoading, setIsLoading] = useState(false)
 	const toast = useToast()
 	const supabase = createClient()
@@ -50,7 +51,7 @@ export function SocialLogin() {
 		const { error } = await supabase.auth.signInWithOAuth({
 			provider: provider,
 			options: {
-				redirectTo: `${window.location.origin}/api/auth/callback`
+				redirectTo: buildAuthCallbackUrl(window.location.origin, redirectTo)
 			}
 		})
 

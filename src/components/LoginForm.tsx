@@ -8,6 +8,7 @@ import { SocialLogin } from './SocialLogin'
 import { useToast } from '@/components/ui/use-toast'
 import { Spinner } from '@/components/ui/spinner'
 import { cn } from '@/lib/utils'
+import { buildAuthCallbackUrl } from '@/lib/auth/redirect'
 
 /**
  * LoginForm Component
@@ -35,7 +36,7 @@ import { cn } from '@/lib/utils'
  * <LoginForm />
  * ```
  */
-export default function LoginForm() {
+export default function LoginForm({ redirectTo }: { redirectTo?: string | null } = {}) {
 	const supabase = createClient()
 	const { toast } = useToast()
 
@@ -72,7 +73,7 @@ export default function LoginForm() {
 		const { error } = await supabase.auth.signInWithOtp({
 			email,
 			options: {
-				emailRedirectTo: `${window.location.origin}/api/auth/callback`
+				emailRedirectTo: buildAuthCallbackUrl(window.location.origin, redirectTo)
 			}
 		})
 
@@ -158,7 +159,7 @@ export default function LoginForm() {
 							</div>
 						</div>
 
-						<SocialLogin />
+						<SocialLogin redirectTo={redirectTo} />
 					</div>
 				</div>
 			)}

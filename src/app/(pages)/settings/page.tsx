@@ -3,17 +3,18 @@
 import { useState, useEffect, Suspense } from 'react'
 import { useUser } from '@/contexts/UserContext'
 import { useSearchParams, useRouter } from 'next/navigation'
-import { User, Calendar, CreditCard, Settings } from 'lucide-react'
+import { User, Calendar, CreditCard, Settings, Bot } from 'lucide-react'
 import FiscalDataForm from '@/components/FiscalDataForm'
 import { ProfileSetup } from '@/components/ProfileSetup'
 import { CalendarStep } from '@/components/CalendarStep'
 import { BillingPreferencesStep } from '@/components/BillingPreferencesStep'
 import { PaymentsStep } from '@/components/PaymentsStep'
+import { McpSettingsStep } from '@/components/McpSettingsStep'
 import { Spinner } from '@/components/ui/spinner'
 import { WeeklyAvailability } from '@/components/WeeklyAvailabilty2'
 import { WeeklyAgenda } from '@/components/WeeklyAgenda'
 
-type SettingsSection = 'profile' | 'calendar' | 'availability' | 'billing' | 'payments' | 'fiscal'
+type SettingsSection = 'profile' | 'calendar' | 'availability' | 'billing' | 'payments' | 'fiscal' | 'ai'
 
 const settingsMenuItems = [
 	{
@@ -51,6 +52,12 @@ const settingsMenuItems = [
 		label: 'Pasarela de Pago',
 		icon: Settings,
 		description: 'Configure your Stripe payment gateway'
+	},
+	{
+		id: 'ai' as SettingsSection,
+		label: 'Asistentes IA',
+		icon: Bot,
+		description: 'Conecta ChatGPT o Claude mediante MCP'
 	}
 ]
 
@@ -74,7 +81,7 @@ function SettingsContent() {
 	useEffect(() => {
 		// Check for tab parameter in URL and set active section
 		const tabParam = searchParams.get('tab')
-		if (tabParam && ['profile', 'calendar', 'availability', 'billing', 'payments', 'fiscal'].includes(tabParam)) {
+		if (tabParam && ['profile', 'calendar', 'availability', 'billing', 'payments', 'fiscal', 'ai'].includes(tabParam)) {
 			setActiveSection(tabParam as SettingsSection)
 			setIsInitialized(true)
 		} else if (!tabParam) {
@@ -202,6 +209,13 @@ function SettingsContent() {
 				return (
 					<div className="">
 						<FiscalDataForm onSaved={() => {}} />
+					</div>
+				)
+
+			case 'ai':
+				return (
+					<div className="">
+						<McpSettingsStep />
 					</div>
 				)
 

@@ -426,6 +426,34 @@ export async function markInvoiceRefunded(
 }
 
 /**
+ * markInvoiceCanceled
+ * ----------------------------------------------
+ * Transitions a rectified/voided invoice to `canceled` and records `canceled_at`.
+ */
+export async function markInvoiceCanceled(
+	invoiceId: string,
+	canceledAt: Date = new Date(),
+	reason?: string | null,
+	supabase?: SupabaseClient
+): Promise<InvoiceRow> {
+	const db = getClient(supabase)
+	const { data, error } = await db
+		.from('invoices')
+		.update({
+			status: 'canceled',
+			canceled_at: canceledAt.toISOString(),
+			notes: reason
+				? `Canceled at ${canceledAt.toISOString()}: ${reason}`
+				: `Canceled at ${canceledAt.toISOString()}`
+		})
+		.eq('id', invoiceId)
+		.select('*')
+		.single()
+	if (error) throw error
+	return data as unknown as InvoiceRow
+}
+
+/**
  * getInvoiceById
  * ----------------------------------------------
  * Convenience getter. Returns null when the row is not found.
@@ -528,7 +556,13 @@ export async function findInvoiceByLegacyBillId(
 	supabase?: SupabaseClient
 ): Promise<InvoiceRow | null> {
 	const db = getClient(supabase)
-	const { data, error } = await db.from('invoices').select('*').eq('legacy_bill_id', legacyBillId).limit(1)
+	const { data, error } = await db
+		.from('invoices')
+		.select('*')
+		.eq('legacy_bill_id', legacyBillId)
+		.in('status', ['draft', 'issued', 'paid', 'disputed'])
+		.order('created_at', { ascending: false })
+		.limit(1)
 	if (error) throw error
 	const row = (data || [])[0]
 	return (row as unknown as InvoiceRow) || null

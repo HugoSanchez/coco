@@ -2,6 +2,8 @@ import { createClient } from '@/lib/supabase/server'
 import { NextResponse } from 'next/server'
 import { captureEvent } from '@/lib/posthog/server'
 import { cookies } from 'next/headers'
+import { sanitizeRedirectPath } from '@/lib/auth/redirect'
+import { resolveRequestOrigin } from '@/lib/mcp/oauth-metadata'
 
 // Force dynamic rendering since this route uses cookies for authentication
 export const dynamic = 'force-dynamic'
@@ -12,15 +14,16 @@ export const dynamic = 'force-dynamic'
 
 export async function GET(request: Request) {
 	const requestUrl = new URL(request.url)
+	const origin = resolveRequestOrigin(request)
 	const code = requestUrl.searchParams.get('code')
-	const redirectTo = requestUrl.searchParams.get('redirectTo')
+	const redirectTo = sanitizeRedirectPath(requestUrl.searchParams.get('redirectTo'))
 
-	// Default redirect logic
-	let finalRedirect = new URL('/onboarding', requestUrl.origin)
+	// Default redirect logic (always honor explicit safe redirectTo even on duplicate callback hits)
+	let finalRedirect = new URL(redirectTo || '/onboarding', origin)
 
 	if (code) {
 		const supabase = createClient()
-		const { data, error } = await supabase.auth.exchangeCodeForSession(code)
+		const { data } = await supabase.auth.exchangeCodeForSession(code)
 
 		if (data?.user) {
 			// Capture auth analytics (signup vs signin) using reusable helper
@@ -45,9 +48,9 @@ export async function GET(request: Request) {
 				// Swallow analytics errors; do not block auth flow
 			}
 
-			// If there's a specific redirect from middleware, use it
+			// If there's a specific redirect from middleware/OAuth consent, use it
 			if (redirectTo) {
-				finalRedirect = new URL(redirectTo, requestUrl.origin)
+				finalRedirect = new URL(redirectTo, origin)
 			} else {
 				// Check if the user has any clients, which indicates they are onboarded.
 				const { count } = await supabase
@@ -57,7 +60,7 @@ export async function GET(request: Request) {
 
 				// If they have clients (count > 0), redirect to dashboard.
 				if (count && count > 0) {
-					finalRedirect = new URL('/dashboard', requestUrl.origin)
+					finalRedirect = new URL('/dashboard', origin)
 				}
 			}
 		}

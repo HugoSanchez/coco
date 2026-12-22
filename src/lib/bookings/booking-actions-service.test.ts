@@ -4,6 +4,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import {
 	cancelBookingAction,
 	markBookingPaidAction,
+	markBookingUnpaidAction,
+	refundBookingAction,
 	rescheduleBookingAction,
 	confirmBookingAction,
 	archiveBookingAction,
@@ -22,12 +24,35 @@ function createFakeSupabase(tables: TableRows) {
 	const writes: Array<{ table: string; op: string; payload?: any }> = []
 
 	const client = {
+		rpc(fn: string, params?: any) {
+			if (fn === 'ensure_invoice_counter') {
+				tables.invoice_counters = tables.invoice_counters || []
+				const exists = tables.invoice_counters.find(
+					(r) => r.user_id === params.u && r.series === params.s
+				)
+				if (!exists) {
+					tables.invoice_counters.push({ user_id: params.u, series: params.s, next_number: 1 })
+				}
+			}
+			return Promise.resolve({ data: null, error: null })
+		},
 		from(table: string) {
 			const filters: Array<(row: any) => boolean> = []
 			let pendingOp: 'select' | 'update' | 'insert' | 'delete' = 'select'
 			let updatePayload: any = null
+			let insertPayload: any[] = []
 
 			const execute = () => {
+				if (pendingOp === 'insert') {
+					tables[table] = tables[table] || []
+					const created = insertPayload.map((row, idx) => ({
+						id: row.id || `${table}-${tables[table].length + idx + 1}`,
+						...row
+					}))
+					tables[table].push(...created)
+					writes.push({ table, op: 'insert', payload: created })
+					return created
+				}
 				const rows = (tables[table] || []).filter((row) => filters.every((fn) => fn(row)))
 				if (pendingOp === 'update') {
 					writes.push({ table, op: 'update', payload: updatePayload })
@@ -42,6 +67,11 @@ function createFakeSupabase(tables: TableRows) {
 				select() {
 					return builder
 				},
+				insert(payload: any) {
+					pendingOp = 'insert'
+					insertPayload = Array.isArray(payload) ? payload : [payload]
+					return builder
+				},
 				update(payload: any) {
 					pendingOp = 'update'
 					updatePayload = payload
@@ -49,6 +79,10 @@ function createFakeSupabase(tables: TableRows) {
 				},
 				eq(col: string, val: any) {
 					filters.push((row) => row[col] === val)
+					return builder
+				},
+				in(col: string, vals: any[]) {
+					filters.push((row) => vals.includes(row[col]))
 					return builder
 				},
 				neq(col: string, val: any) {
@@ -256,4 +290,142 @@ test('archiveBookingAction, unarchiveBookingAction, and cancelBookingSeriesActio
 		() => cancelBookingSeriesAction({ seriesId: 'series-1', userId: 'intruder' }, supabase),
 		(err: unknown) => err instanceof BookingServiceError && err.code === 'FORBIDDEN'
 	)
+})
+
+test('markBookingUnpaidAction rejects Stripe-paid and multi-bill monthly invoices', async () => {
+	const { supabase, writes } = createFakeSupabase({
+		bookings: [
+			{ id: 'b-stripe', user_id: 'owner-1', status: 'scheduled' },
+			{ id: 'b-monthly', user_id: 'owner-1', status: 'scheduled' }
+		],
+		bills: [
+			{ id: 'bill-stripe', booking_id: 'b-stripe', status: 'paid', amount: 60, currency: 'EUR', invoice_id: null },
+			{ id: 'bill-m1', booking_id: 'b-monthly', status: 'paid', amount: 50, currency: 'EUR', invoice_id: 'inv-monthly' },
+			{ id: 'bill-m2', booking_id: 'b-other', status: 'paid', amount: 50, currency: 'EUR', invoice_id: 'inv-monthly' }
+		],
+		payment_sessions: [
+			{
+				id: 'ps-1',
+				booking_id: 'b-stripe',
+				status: 'completed',
+				stripe_session_id: 'cs_123',
+				stripe_payment_intent_id: 'pi_123'
+			}
+		],
+		invoices: [
+			{
+				id: 'inv-monthly',
+				user_id: 'owner-1',
+				status: 'paid',
+				currency: 'EUR',
+				subtotal: 100,
+				tax_total: 0,
+				total: 100
+			}
+		]
+	})
+
+	await assert.rejects(
+		() => markBookingUnpaidAction({ bookingId: 'b-stripe', userId: 'owner-1' }, supabase),
+		(err: unknown) =>
+			err instanceof BookingServiceError &&
+			err.code === 'INVALID_STATE' &&
+			err.message.includes('Stripe-paid')
+	)
+
+	await assert.rejects(
+		() => markBookingUnpaidAction({ bookingId: 'b-monthly', userId: 'owner-1' }, supabase),
+		(err: unknown) =>
+			err instanceof BookingServiceError &&
+			err.code === 'INVALID_STATE' &&
+			err.message.includes('multi-booking monthly invoice')
+	)
+
+	assert.equal(writes.length, 0)
+})
+
+test('markBookingUnpaidAction previews and issues credit note (rectificativa) for manual payment', async () => {
+	const tables: TableRows = {
+		profiles: [{ id: 'owner-1', full_name: 'Dra. Perez', tax_id: '12345678A' }],
+		bookings: [{ id: 'b-manual', user_id: 'owner-1', status: 'scheduled' }],
+		bills: [
+			{
+				id: 'bill-manual',
+				booking_id: 'b-manual',
+				status: 'paid',
+				paid_at: '2026-12-20T10:00:00Z',
+				amount: 75,
+				currency: 'EUR',
+				invoice_id: 'inv-1'
+			}
+		],
+		payment_sessions: [],
+		invoices: [
+			{
+				id: 'inv-1',
+				user_id: 'owner-1',
+				client_id: 'c-1',
+				status: 'paid',
+				document_kind: 'invoice',
+				currency: 'EUR',
+				subtotal: 75,
+				tax_total: 0,
+				total: 75,
+				series: '2026-12',
+				number: 4,
+				client_name_snapshot: 'Lucia',
+				client_email_snapshot: 'lucia@example.com',
+				legacy_bill_id: 'bill-manual'
+			}
+		],
+		invoice_counters: []
+	}
+	const { supabase, writes } = createFakeSupabase(tables)
+
+	// 1. Dry-run preview performs zero writes
+	const preview = await markBookingUnpaidAction(
+		{ bookingId: 'b-manual', userId: 'owner-1', dryRun: true },
+		supabase
+	)
+	assert.equal(preview.dryRun, true)
+	assert.equal(preview.willIssueCreditNote, true)
+	assert.equal(preview.rectifiedInvoiceId, 'inv-1')
+	assert.equal(preview.rectifiedInvoiceNumber, '2026-12-4')
+	assert.equal(writes.length, 0)
+
+	// 2. Live execution issues credit note, cancels original invoice, and resets bill to pending
+	const res = await markBookingUnpaidAction(
+		{ bookingId: 'b-manual', userId: 'owner-1', reason: 'Error de registro' },
+		supabase
+	)
+	assert.equal(res.dryRun, false)
+	assert.equal(res.willIssueCreditNote, true)
+	assert.ok(res.creditNoteId)
+	assert.equal(res.bill.status, 'pending')
+	assert.equal(res.bill.paid_at, null)
+	assert.equal(res.bill.invoice_id, null)
+
+	const originalInvoice = tables.invoices.find((i) => i.id === 'inv-1')
+	assert.equal(originalInvoice.status, 'canceled')
+	const creditNote = tables.invoices.find((i) => i.id === res.creditNoteId)
+	assert.equal(creditNote.document_kind, 'credit_note')
+	assert.equal(creditNote.rectifies_invoice_id, 'inv-1')
+	assert.equal(creditNote.total, -75)
+	assert.ok(String(creditNote.series).startsWith('R-'))
+})
+
+test('refundBookingAction supports zero-write dryRun preview', async () => {
+	const { supabase, writes } = createFakeSupabase({
+		bookings: [{ id: 'b-paid', user_id: 'owner-1', status: 'scheduled' }],
+		bills: [{ id: 'bill-1', booking_id: 'b-paid', status: 'paid', amount: 80, currency: 'EUR' }]
+	})
+
+	const preview = await refundBookingAction(
+		{ bookingId: 'b-paid', userId: 'owner-1', dryRun: true, reason: 'Client requested' },
+		supabase
+	)
+	assert.equal(preview.dryRun, true)
+	assert.equal(preview.refund.status, 'preview')
+	assert.equal(preview.refund.amount, 80)
+	assert.equal(writes.length, 0)
 })

@@ -737,6 +737,7 @@ export type Database = {
 					full_name: string | null
 					id: string
 					last_name: string | null
+					mcp_enabled: boolean
 					name: string | null
 					profile_picture_url: string | null
 					tax_id: string | null
@@ -758,6 +759,7 @@ export type Database = {
 					full_name?: string | null
 					id: string
 					last_name?: string | null
+					mcp_enabled?: boolean
 					name?: string | null
 					profile_picture_url?: string | null
 					tax_id?: string | null
@@ -779,6 +781,7 @@ export type Database = {
 					full_name?: string | null
 					id?: string
 					last_name?: string | null
+					mcp_enabled?: boolean
 					name?: string | null
 					profile_picture_url?: string | null
 					tax_id?: string | null
@@ -786,6 +789,56 @@ export type Database = {
 					username?: string | null
 				}
 				Relationships: []
+			}
+			mcp_audit_logs: {
+				Row: {
+					client_id: string | null
+					created_at: string
+					dry_run: boolean
+					duration_ms: number | null
+					error_code: string | null
+					id: string
+					status: string
+					summary: string | null
+					target_ids: string[]
+					tool_name: string
+					user_id: string
+				}
+				Insert: {
+					client_id?: string | null
+					created_at?: string
+					dry_run?: boolean
+					duration_ms?: number | null
+					error_code?: string | null
+					id?: string
+					status: string
+					summary?: string | null
+					target_ids?: string[]
+					tool_name: string
+					user_id: string
+				}
+				Update: {
+					client_id?: string | null
+					created_at?: string
+					dry_run?: boolean
+					duration_ms?: number | null
+					error_code?: string | null
+					id?: string
+					status?: string
+					summary?: string | null
+					target_ids?: string[]
+					tool_name?: string
+					user_id?: string
+				}
+				Relationships: [
+					{
+						foreignKeyName: 'mcp_audit_logs_user_id_fkey'
+						columns: ['user_id']
+						isOneToOne: false
+						referencedRelation: 'profiles'
+						referencedColumns: ['id']
+					}
+				]
 			}
 			schedules: {
 				Row: {

@@ -454,6 +454,28 @@ export async function markBillAsPaid(billId: string, supabaseClient?: SupabaseCl
 }
 
 /**
+ * Reverts a manually-paid bill back to 'pending' (unpaid) and clears paid_at / invoice_id.
+ * Callers must verify the bill was not paid via Stripe and issue a credit note for any issued invoice first.
+ */
+export async function markBillAsUnpaid(billId: string, supabaseClient?: SupabaseClient): Promise<Bill> {
+	const client = supabaseClient || supabase
+
+	const { data, error } = await client
+		.from('bills')
+		.update({
+			status: 'pending',
+			paid_at: null,
+			invoice_id: null
+		})
+		.eq('id', billId)
+		.select()
+		.single()
+
+	if (error) throw error
+	return data
+}
+
+/**
  * Marks a bill as refunded
  * Sets refund tracking fields and updates status to 'refunded'
  *

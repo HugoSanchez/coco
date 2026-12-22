@@ -397,7 +397,7 @@ export class PaymentOrchestrationService {
 			// STEP 1: Get active payment sessions for this booking
 			// ===================================================
 			// Find all payment sessions that are still 'pending' for this booking
-			const paymentSessions = await getPaymentSessionsForBooking(bookingId)
+			const paymentSessions = await getPaymentSessionsForBooking(bookingId, supabaseClient)
 			const activeSessions = paymentSessions.filter((session) => session.status === 'pending')
 
 			// STEP 2: Expire Stripe checkout sessions
@@ -501,7 +501,7 @@ export class PaymentOrchestrationService {
 
 			// STEP 2: Check if this was a Stripe payment or manual payment
 			// ===========================================================
-			const paymentSessions = await getPaymentSessionsForBooking(bookingId)
+			const paymentSessions = await getPaymentSessionsForBooking(bookingId, supabaseClient)
 			const completedSession = paymentSessions.find((session) => session.status === 'completed')
 
 			// STEP 3: Process refund based on payment method

@@ -24,10 +24,18 @@ import {
 import { paymentOrchestrationService } from '@/lib/payments/payment-orchestration-service'
 import {
 	getBillsForBooking,
+	getBillsForInvoice,
 	cancelBillsForBookings,
 	markBillAsPaid,
+	markBillAsUnpaid,
 	type Bill
 } from '@/lib/db/bills'
+import { getPaymentSessionsForBooking } from '@/lib/db/payment-sessions'
+import {
+	findInvoiceByLegacyBillId,
+	getInvoiceById,
+	markInvoiceCanceled
+} from '@/lib/db/invoices'
 import {
 	sendCancellationNotificationEmail,
 	sendCancellationRefundNotificationEmail,
@@ -48,7 +56,10 @@ import {
 	deleteOccurrenceInstance
 } from '@/lib/calendar/master-recurring'
 import { toLocalDateString } from '@/lib/dates/recurrence'
-import { ensureInvoiceForBillOnPayment } from '@/lib/invoicing/invoice-orchestration'
+import {
+	ensureInvoiceForBillOnPayment,
+	createCreditNoteForInvoice
+} from '@/lib/invoicing/invoice-orchestration'
 import { BookingServiceError } from '@/lib/bookings/errors'
 
 export interface CancelBookingInput {
@@ -862,31 +873,47 @@ export async function markBookingPaidAction(
 	}
 }
 
-export interface RefundBookingInput {
+export interface MarkBookingUnpaidInput {
 	bookingId: string
 	userId: string
 	reason?: string
+	/**
+	 * When true, validates ownership, confirms the payment was manual (not Stripe),
+	 * and previews whether a credit note (factura rectificativa) will be issued.
+	 */
+	dryRun?: boolean
 }
 
-export interface RefundBookingResult {
+export interface MarkBookingUnpaidResult {
 	success: true
+	dryRun: boolean
+	alreadyUnpaid: boolean
 	message: string
-	refund: {
-		bookingId: string
-		refundId?: string
-		status: 'refunded'
-		reason: string
+	booking: {
+		id: string
 	}
+	bill: Bill
+	willIssueCreditNote: boolean
+	creditNoteId?: string
+	rectifiedInvoiceId?: string
+	rectifiedInvoiceNumber?: string | null
 }
 
 /**
- * Processes a full Stripe refund for a paid booking and sends a best-effort email notification.
+ * Reverts a manually marked-paid booking's bill back to 'pending' (unpaid).
+ *
+ * Fiscal guardrails (Spanish invoicing / factura rectificativa):
+ * - Stripe-paid bookings are rejected — they must go through refundBookingAction instead.
+ * - Multi-booking monthly invoices are rejected to avoid rectifying unrelated sessions.
+ * - If an issued/paid invoice exists for this manual payment, a sequential credit note
+ *   (factura rectificativa, series R-YYYY-MM) is automatically issued and the original
+ *   invoice is marked canceled before resetting the bill to 'pending'.
  */
-export async function refundBookingAction(
-	input: RefundBookingInput,
+export async function markBookingUnpaidAction(
+	input: MarkBookingUnpaidInput,
 	supabase: SupabaseClient
-): Promise<RefundBookingResult> {
-	const { bookingId, userId, reason } = input
+): Promise<MarkBookingUnpaidResult> {
+	const { bookingId, userId, reason, dryRun = false } = input
 	if (!bookingId) {
 		throw new BookingServiceError('VALIDATION_ERROR', 'Booking ID is required')
 	}
@@ -897,6 +924,182 @@ export async function refundBookingAction(
 	}
 	if (booking.user_id !== userId) {
 		throw new BookingServiceError('FORBIDDEN', 'Unauthorized')
+	}
+
+	const bills = await getBillsForBooking(bookingId, supabase)
+	if (!bills || bills.length === 0) {
+		throw new BookingServiceError('NOT_FOUND', 'No bill found for this booking')
+	}
+
+	const paidBill = bills.find((b) => b.status === 'paid')
+	if (!paidBill) {
+		const targetBill = bills[0]
+		if (targetBill.status === 'pending' || targetBill.status === 'scheduled' || targetBill.status === 'sent') {
+			if (dryRun) {
+				return {
+					success: true,
+					dryRun: true,
+					alreadyUnpaid: true,
+					message: 'Preview: bill is already unpaid',
+					booking: { id: bookingId },
+					bill: targetBill,
+					willIssueCreditNote: false
+				}
+			}
+			throw new BookingServiceError('INVALID_STATE', 'Bill is already unpaid')
+		}
+		throw new BookingServiceError(
+			'INVALID_STATE',
+			`Only paid bills can be marked unpaid (current status: ${targetBill.status})`
+		)
+	}
+
+	// Reject Stripe-paid bills — they must go through Stripe refund + credit note
+	const paymentSessions = await getPaymentSessionsForBooking(bookingId, supabase)
+	const completedStripeSession = paymentSessions.find(
+		(s) => s.status === 'completed' && Boolean(s.stripe_payment_intent_id || s.stripe_session_id)
+	)
+	if (completedStripeSession) {
+		throw new BookingServiceError(
+			'INVALID_STATE',
+			'Stripe-paid bookings cannot be marked unpaid; process a refund instead'
+		)
+	}
+
+	// Look up any associated active invoice
+	const invoice = paidBill.invoice_id
+		? await getInvoiceById(paidBill.invoice_id, supabase)
+		: await findInvoiceByLegacyBillId(paidBill.id, supabase)
+
+	if (invoice && invoice.status !== 'canceled' && invoice.status !== 'refunded') {
+		const linkedBills = await getBillsForInvoice(invoice.id, supabase)
+		if (linkedBills.length > 1) {
+			throw new BookingServiceError(
+				'INVALID_STATE',
+				'Cannot mark a single booking unpaid when it belongs to a multi-booking monthly invoice'
+			)
+		}
+	}
+
+	const willIssueCreditNote = Boolean(
+		invoice && invoice.status !== 'draft' && invoice.status !== 'canceled' && invoice.status !== 'refunded'
+	)
+	const rectifiedInvoiceNumber =
+		invoice?.series && invoice?.number != null ? `${invoice.series}-${invoice.number}` : null
+
+	if (dryRun) {
+		return {
+			success: true,
+			dryRun: true,
+			alreadyUnpaid: false,
+			message: willIssueCreditNote
+				? `Preview: bill will be reverted to pending and a credit note (factura rectificativa) will be issued for invoice ${rectifiedInvoiceNumber || invoice!.id}`
+				: 'Preview: bill will be reverted to pending (no issued invoice to rectify)',
+			booking: { id: bookingId },
+			bill: paidBill,
+			willIssueCreditNote,
+			rectifiedInvoiceId: willIssueCreditNote ? invoice!.id : undefined,
+			rectifiedInvoiceNumber
+		}
+	}
+
+	let creditNoteId: string | undefined
+	const rectificationReason = reason?.trim() || 'Anulación de cobro manual (marcado como impagado)'
+
+	if (willIssueCreditNote && invoice) {
+		creditNoteId = await createCreditNoteForInvoice(
+			{
+				invoiceId: invoice.id,
+				userId,
+				reason: rectificationReason,
+				stripeRefundId: null
+			},
+			supabase
+		)
+		await markInvoiceCanceled(invoice.id, new Date(), rectificationReason, supabase)
+	}
+
+	const unpaidBill = await markBillAsUnpaid(paidBill.id, supabase)
+
+	return {
+		success: true,
+		dryRun: false,
+		alreadyUnpaid: false,
+		message: creditNoteId
+			? 'Booking marked as unpaid and credit note (factura rectificativa) issued'
+			: 'Booking marked as unpaid',
+		booking: { id: bookingId },
+		bill: unpaidBill,
+		willIssueCreditNote,
+		creditNoteId,
+		rectifiedInvoiceId: willIssueCreditNote ? invoice!.id : undefined,
+		rectifiedInvoiceNumber
+	}
+}
+
+export interface RefundBookingInput {
+	bookingId: string
+	userId: string
+	reason?: string
+	dryRun?: boolean
+}
+
+export interface RefundBookingResult {
+	success: true
+	dryRun?: boolean
+	message: string
+	refund: {
+		bookingId: string
+		refundId?: string
+		status: 'refunded' | 'preview'
+		reason: string
+		amount?: number
+		currency?: string
+	}
+}
+
+/**
+ * Processes a full Stripe refund for a paid booking and sends a best-effort email notification.
+ */
+export async function refundBookingAction(
+	input: RefundBookingInput,
+	supabase: SupabaseClient
+): Promise<RefundBookingResult> {
+	const { bookingId, userId, reason, dryRun = false } = input
+	if (!bookingId) {
+		throw new BookingServiceError('VALIDATION_ERROR', 'Booking ID is required')
+	}
+
+	const booking = await getBookingById(bookingId, supabase)
+	if (!booking) {
+		throw new BookingServiceError('NOT_FOUND', 'Booking not found')
+	}
+	if (booking.user_id !== userId) {
+		throw new BookingServiceError('FORBIDDEN', 'Unauthorized')
+	}
+
+	if (dryRun) {
+		const bills = await getBillsForBooking(bookingId, supabase)
+		const alreadyRefunded = bills.find((b) => b.status === 'refunded')
+		if (alreadyRefunded) {
+			throw new BookingServiceError('INVALID_STATE', 'Bill already refunded')
+		}
+		const paidBill = bills.find((b) => b.status === 'paid')
+		if (!paidBill) {
+			throw new BookingServiceError('INVALID_STATE', 'No paid bill found for this booking')
+		}
+		return {
+			success: true,
+			dryRun: true,
+			message: `Preview: will refund ${paidBill.amount} ${paidBill.currency || 'EUR'} and notify client`,
+			refund: {
+				bookingId,
+				status: 'preview',
+				reason: reason || 'Full refund requested',
+				amount: Number(paidBill.amount || 0),
+				currency: paidBill.currency || 'EUR'
+			}
+		}
 	}
 
 	const refundResult = await paymentOrchestrationService.refundBookingPayment(bookingId, reason, supabase)
