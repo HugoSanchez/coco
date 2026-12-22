@@ -13,7 +13,7 @@
  */
 
 import { Tables } from '@/types/database.types'
-import { createClient as createSupabaseClient } from '@/lib/supabase/client'
+import { createLazyClient as createSupabaseClient } from '@/lib/supabase/client'
 import { type BillingType, getClientBillingSettings } from '@/lib/db/billing-settings'
 import type { SupabaseClient } from '@supabase/supabase-js'
 const supabase = createSupabaseClient()
@@ -53,8 +53,12 @@ export function getClientFullName(
  * @returns Promise<Client[]> - Array of client objects
  * @throws Error if database operation fails
  */
-export async function getClientsForUser(userId: string): Promise<Client[]> {
-	const { data, error } = await supabase
+export async function getClientsForUser(
+	userId: string,
+	supabaseClient?: SupabaseClient
+): Promise<Client[]> {
+	const client = supabaseClient || supabase
+	const { data, error } = await client
 		.from('clients')
 		.select('*')
 		.eq('user_id', userId)
@@ -189,8 +193,12 @@ export interface UpsertBillingPayload {
  * @returns Promise<Client> - The created client object with generated ID
  * @throws Error if insertion fails or validation errors occur
  */
-export async function createClient(payload: CreateClientPayload): Promise<Client> {
-	const { data, error } = await supabase.from('clients').insert([payload]).select().single()
+export async function createClient(
+	payload: CreateClientPayload,
+	supabaseClient?: SupabaseClient
+): Promise<Client> {
+	const client = supabaseClient || supabase
+	const { data, error } = await client.from('clients').insert([payload]).select().single()
 
 	if (error) throw error
 	return data
@@ -208,7 +216,11 @@ export async function createClient(payload: CreateClientPayload): Promise<Client
  * @returns Promise<any> - The created billing settings object
  * @throws Error if insertion fails or unique constraints are violated
  */
-export async function createClientBillingSettings(payload: ClientBillingSettingsPayload) {
+export async function createClientBillingSettings(
+	payload: ClientBillingSettingsPayload,
+	supabaseClient?: SupabaseClient
+) {
+	const client = supabaseClient || supabase
 	// Prepare the billing data with the correct structure for the billing_settings table
 	const billingData: any = {
 		user_id: payload.user_id,
@@ -225,7 +237,7 @@ export async function createClientBillingSettings(payload: ClientBillingSettings
 		billingData.suppress_email = payload.suppress_email
 	}
 
-	const { data, error } = await supabase.from('billing_settings').insert([billingData]).select().single()
+	const { data, error } = await client.from('billing_settings').insert([billingData]).select().single()
 
 	if (error) throw error
 	return data
@@ -252,18 +264,22 @@ export async function createClientBillingSettings(payload: ClientBillingSettings
  */
 export async function createClientWithBilling(
 	clientPayload: CreateClientPayload,
-	billingPayload?: Omit<ClientBillingSettingsPayload, 'user_id' | 'client_id'>
+	billingPayload?: Omit<ClientBillingSettingsPayload, 'user_id' | 'client_id'>,
+	supabaseClient?: SupabaseClient
 ): Promise<Client> {
 	// Create the client first - this establishes the client record
-	const client = await createClient(clientPayload)
+	const client = await createClient(clientPayload, supabaseClient)
 
 	// If billing settings are provided, create them
 	if (billingPayload) {
-		await createClientBillingSettings({
-			user_id: clientPayload.user_id,
-			client_id: client.id, // Use the newly created client's ID
-			...billingPayload
-		})
+		await createClientBillingSettings(
+			{
+				user_id: clientPayload.user_id,
+				client_id: client.id, // Use the newly created client's ID
+				...billingPayload
+			},
+			supabaseClient
+		)
 	}
 
 	// Return the client - billing settings are created separately but linked
@@ -292,14 +308,16 @@ export async function createClientWithBilling(
  */
 export async function upsertClientWithBilling(
 	clientPayload: UpsertClientPayload,
-	billingPayload?: UpsertBillingPayload
+	billingPayload?: UpsertBillingPayload,
+	supabaseClient?: SupabaseClient
 ): Promise<Client> {
+	const db = supabaseClient || supabase
 	let clientData: Client
 
 	// Check if this is an update (has ID) or create (no ID)
 	if (clientPayload.id) {
 		// UPDATE: Use upsert for existing client
-		const { data, error } = await supabase
+		const { data, error } = await db
 			.from('clients')
 			.upsert(clientPayload, {
 				onConflict: 'id',
@@ -312,7 +330,7 @@ export async function upsertClientWithBilling(
 		clientData = data
 	} else {
 		// CREATE: Use insert for new client
-		const { data, error } = await supabase.from('clients').insert([clientPayload]).select().single()
+		const { data, error } = await db.from('clients').insert([clientPayload]).select().single()
 
 		if (error) throw error
 		clientData = data
@@ -323,7 +341,7 @@ export async function upsertClientWithBilling(
 		if (clientPayload.id) {
 			// UPDATE: Manually handle existing client billing settings
 			// First check if billing settings exist for this client
-			const existingBillingSettings = await getClientBillingSettings(clientPayload.user_id, clientData.id)
+			const existingBillingSettings = await getClientBillingSettings(clientPayload.user_id, clientData.id, db)
 
 			const billingData: any = {
 				user_id: clientPayload.user_id,
@@ -342,7 +360,7 @@ export async function upsertClientWithBilling(
 
 			if (existingBillingSettings) {
 				// Update existing billing settings
-				const { error } = await supabase
+				const { error } = await db
 					.from('billing_settings')
 					.update(billingData)
 					.eq('id', existingBillingSettings.id)
@@ -350,7 +368,7 @@ export async function upsertClientWithBilling(
 				if (error) throw error
 			} else {
 				// Create new billing settings
-				const { error } = await supabase.from('billing_settings').insert([billingData])
+				const { error } = await db.from('billing_settings').insert([billingData])
 
 				if (error) throw error
 			}
@@ -368,7 +386,7 @@ export async function upsertClientWithBilling(
 			if ((billingPayload as any).suppress_email !== undefined) {
 				createPayload.suppress_email = (billingPayload as any).suppress_email
 			}
-			await createClientBillingSettings(createPayload)
+			await createClientBillingSettings(createPayload, db)
 		}
 	}
 
@@ -388,14 +406,16 @@ export async function upsertClientWithBilling(
 export async function clientEmailExists(
 	userId: string,
 	email: string,
-	excludeClientId?: string
+	excludeClientId?: string,
+	supabaseClient?: SupabaseClient
 ): Promise<{ exists: boolean; existingClientId?: string | null }> {
+	const db = supabaseClient || supabase
 	const trimmedEmail = (email || '').trim()
 	if (!trimmedEmail) {
 		return { exists: false, existingClientId: null }
 	}
 
-	let query = supabase.from('clients').select('id').eq('user_id', userId).ilike('email', trimmedEmail).limit(1)
+	let query = db.from('clients').select('id').eq('user_id', userId).ilike('email', trimmedEmail).limit(1)
 
 	if (excludeClientId) {
 		query = query.neq('id', excludeClientId)

@@ -10,7 +10,7 @@
  * - Only one setting per (user, client) combination
  */
 
-import { createClient as createSupabaseClient } from '@/lib/supabase/client'
+import { createLazyClient as createSupabaseClient } from '@/lib/supabase/client'
 import type { SupabaseClient } from '@supabase/supabase-js'
 const supabase = createSupabaseClient()
 
@@ -77,9 +77,13 @@ export interface BillingPreferences {
  * @param userId - UUID of the user whose default settings to fetch
  * @returns Promise<BillingPreferences|null> - Billing preferences in form format, or null if none exist
  */
-export async function getBillingPreferences(userId: string): Promise<BillingPreferences | null> {
+export async function getBillingPreferences(
+	userId: string,
+	supabaseClient?: SupabaseClient
+): Promise<BillingPreferences | null> {
 	try {
-		const { data, error } = await supabase
+		const client = supabaseClient || supabase
+		const { data, error } = await client
 			.from('billing_settings')
 			.select('*')
 			.eq('user_id', userId)
@@ -93,6 +97,10 @@ export async function getBillingPreferences(userId: string): Promise<BillingPref
 				return null
 			}
 			console.error('Error fetching billing preferences:', error)
+			return null
+		}
+
+		if (!data) {
 			return null
 		}
 
@@ -128,9 +136,11 @@ export async function getBillingPreferences(userId: string): Promise<BillingPref
  */
 export async function saveBillingPreferences(
 	userId: string,
-	preferences: BillingPreferences
+	preferences: BillingPreferences,
+	supabaseClient?: SupabaseClient
 ): Promise<BillingSettings[]> {
 	try {
+		const client = supabaseClient || supabase
 		const billingData: any = {
 			billing_amount: parseFloat(preferences.billingAmount) || null,
 			billing_type: preferences.billingType,
@@ -179,7 +189,7 @@ export async function saveBillingPreferences(
 		}
 
 		// First, attempt to update existing default settings
-		const { data: updateData, error: updateError } = await supabase
+		const { data: updateData, error: updateError } = await client
 			.from('billing_settings')
 			.update(billingData)
 			.eq('user_id', userId)
@@ -201,7 +211,7 @@ export async function saveBillingPreferences(
 			...billingData
 		}
 
-		const { data: insertResult, error: insertError } = await supabase
+		const { data: insertResult, error: insertError } = await client
 			.from('billing_settings')
 			.insert(insertData)
 			.select()
@@ -312,8 +322,10 @@ export async function upsertClientBillingSettings(
 	currency: string = 'EUR',
 	paymentEmailLeadHours?: number | null,
 	vatRatePercent?: number | null,
-	suppressEmail?: boolean
+	suppressEmail?: boolean,
+	supabaseClient?: SupabaseClient
 ): Promise<BillingSettings> {
+	const client = supabaseClient || supabase
 	const payload: any = {
 		user_id: userId,
 		client_id: clientId,
@@ -334,7 +346,7 @@ export async function upsertClientBillingSettings(
 		payload.suppress_email = suppressEmail
 	}
 
-	const { data, error } = await supabase
+	const { data, error } = await client
 		.from('billing_settings')
 		.upsert(payload, {
 			onConflict: 'user_id,client_id',

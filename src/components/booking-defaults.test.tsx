@@ -95,8 +95,8 @@ function setup(profileMode?: string) {
 		},
 		// Exercise the real profile persistence code: a partial INSERT/UPSERT violates
 		// profiles.email NOT NULL even when ON CONFLICT would update an existing row.
-		'@/lib/db/profiles': load('src/lib/db/profiles.ts', {
-			'@/lib/supabase/client': { createClient: () => ({
+		'@/lib/db/profiles': (() => {
+			const createProfileSupabase = () => ({
 				from(table: string) {
 					assert.equal(table, 'profiles')
 					return {
@@ -114,8 +114,14 @@ function setup(profileMode?: string) {
 						}
 					}
 				}
-			}) }
-		}),
+			})
+			return load('src/lib/db/profiles.ts', {
+				'@/lib/supabase/client': {
+					createClient: createProfileSupabase,
+					createLazyClient: createProfileSupabase
+				}
+			})
+		})(),
 		'@/lib/db/bookings': { hasAnyNonCanceledBookings: async () => true },
 		'@/lib/posthog/client': { captureOnboardingStep() {} },
 		'@/components/ClientSearchSelect': { ClientSearchSelect: 'ClientSearchSelect' },

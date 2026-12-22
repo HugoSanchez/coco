@@ -29,7 +29,7 @@
  */
 
 import { google } from 'googleapis'
-import { createClient as createSupabaseClient } from '@/lib/supabase/client'
+import { createLazyClient as createSupabaseClient } from '@/lib/supabase/client'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { fromZonedTime } from 'date-fns-tz'
 import { getUserEmail, getProfileById } from '../db/profiles'

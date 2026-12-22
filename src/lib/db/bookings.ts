@@ -13,7 +13,7 @@
  */
 
 import { Tables, TablesInsert } from '@/types/database.types'
-import { createClient as createSupabaseClient } from '@/lib/supabase/client'
+import { createLazyClient as createSupabaseClient } from '@/lib/supabase/client'
 import type { SupabaseClient } from '@supabase/supabase-js'
 const supabase = createSupabaseClient()
 
@@ -120,6 +120,7 @@ export interface PaginationOptions {
  */
 export interface BookingFilterOptions {
 	customerSearch?: string
+	clientId?: string
 	statusFilter?: 'all' | 'pending' | 'scheduled' | 'completed' | 'canceled'
 	startDate?: string
 	endDate?: string
@@ -169,8 +170,12 @@ export interface BookingExportRow {
  * @returns Promise<BookingWithClient[]> - Array of booking objects with client data
  * @throws Error if database operation fails
  */
-export async function getBookingsForUser(userId: string): Promise<BookingWithClient[]> {
-	const { data, error } = await supabase
+export async function getBookingsForUser(
+	userId: string,
+	supabaseClient?: SupabaseClient
+): Promise<BookingWithClient[]> {
+	const client = supabaseClient || supabase
+	const { data, error } = await client
 		.from('bookings')
 		.select(
 			`
@@ -629,15 +634,25 @@ export async function updateBookingStandaloneEventId(
 export async function getBookingsWithBills(
 	userId: string,
 	options: PaginationOptions = {},
-	filters: BookingFilterOptions = {}
+	filters: BookingFilterOptions = {},
+	supabaseClient?: SupabaseClient
 ): Promise<PaginatedBookingsResult> {
+	const client = supabaseClient || supabase
 	const { limit = 10, offset = 0 } = options
-	const { customerSearch, statusFilter, startDate, endDate, includeArchived = false, onlyArchived = false } = filters
+	const {
+		customerSearch,
+		clientId,
+		statusFilter,
+		startDate,
+		endDate,
+		includeArchived = false,
+		onlyArchived = false
+	} = filters
 
 	// When both startDate and endDate are provided, return ALL bookings in that range (no pagination)
 	const hasDateRange = !!(startDate && endDate)
 
-	let query = supabase
+	let query = client
 		.from('bookings')
 		.select(
 			`
@@ -664,6 +679,10 @@ export async function getBookingsWithBills(
 	}
 
 	// Apply filters
+	if (clientId) {
+		query = query.eq('client_id', clientId)
+	}
+
 	if (customerSearch) {
 		// Use computed full_name_search column for clean, reliable filtering
 		// Supports "Hugo", "Sanchez", or "Hugo Sanchez" searches

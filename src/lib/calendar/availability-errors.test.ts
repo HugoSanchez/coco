@@ -28,7 +28,7 @@ function load(file: string, mocks: Record<string, unknown>): any {
 function calendarService(failingCalendar?: string) {
 	return load('src/lib/calendar/calendar.ts', {
 		googleapis: {},
-		'@/lib/supabase/client': { createClient: () => ({}) },
+		'@/lib/supabase/client': { createClient: () => ({}), createLazyClient: () => ({}) },
 		'date-fns': dates,
 		'date-fns-tz': timezones,
 		'../db/profiles': {}, '../db/clients': {}, '../db/bookings': {}, '../db/calendar-events': {},
