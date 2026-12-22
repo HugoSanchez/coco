@@ -5,8 +5,23 @@ import { formatInTimeZone } from 'date-fns-tz'
 import { es } from 'date-fns/locale'
 import * as Sentry from '@sentry/nextjs'
 
-// Initialize Stripe with environment variable
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!)
+// Lazily initialize Stripe so importing services in tests or build steps
+// without STRIPE_SECRET_KEY does not throw until a Stripe API is actually called.
+let stripeInstance: Stripe | null = null
+function getStripeClient(): Stripe {
+	if (!stripeInstance) {
+		stripeInstance = new Stripe(process.env.STRIPE_SECRET_KEY!)
+	}
+	return stripeInstance
+}
+
+const stripe = new Proxy({} as Stripe, {
+	get(_target, prop) {
+		const client = getStripeClient()
+		const value = Reflect.get(client, prop, client)
+		return typeof value === 'function' ? value.bind(client) : value
+	}
+})
 
 export class StripeService {
 	/**

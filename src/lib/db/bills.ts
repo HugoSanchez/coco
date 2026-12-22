@@ -15,7 +15,7 @@
  */
 
 import { Tables, TablesInsert, TablesUpdate } from '@/types/database.types'
-import { createClient as createSupabaseClient } from '@/lib/supabase/client'
+import { createLazyClient as createSupabaseClient } from '@/lib/supabase/client'
 import type { SupabaseClient } from '@supabase/supabase-js'
 const supabase = createSupabaseClient()
 
@@ -184,9 +184,11 @@ export async function getBillsForBooking(bookingId: string, supabaseClient?: Sup
  */
 export async function getBillsForUser(
 	userId: string,
-	status?: 'scheduled' | 'pending' | 'sent' | 'paid' | 'disputed' | 'canceled' | 'refunded'
+	status?: 'scheduled' | 'pending' | 'sent' | 'paid' | 'disputed' | 'canceled' | 'refunded',
+	supabaseClient?: SupabaseClient
 ): Promise<Bill[]> {
-	let query = supabase.from('bills').select('*').eq('user_id', userId).order('created_at', { ascending: false })
+	const client = supabaseClient || supabase
+	let query = client.from('bills').select('*').eq('user_id', userId).order('created_at', { ascending: false })
 
 	if (status) {
 		query = query.eq('status', status)
@@ -209,9 +211,11 @@ export async function getBillsForUser(
  */
 export async function getBillsForClient(
 	clientId: string,
-	status?: 'scheduled' | 'pending' | 'sent' | 'paid' | 'disputed' | 'canceled' | 'refunded'
+	status?: 'scheduled' | 'pending' | 'sent' | 'paid' | 'disputed' | 'canceled' | 'refunded',
+	supabaseClient?: SupabaseClient
 ): Promise<Bill[]> {
-	let query = supabase.from('bills').select('*').eq('client_id', clientId).order('created_at', { ascending: false })
+	const client = supabaseClient || supabase
+	let query = client.from('bills').select('*').eq('client_id', clientId).order('created_at', { ascending: false })
 
 	if (status) {
 		query = query.eq('status', status)
@@ -310,9 +314,11 @@ export async function getBillsForInvoice(
  */
 export async function getBillsWithBookings(
 	userId: string,
-	status?: 'scheduled' | 'pending' | 'sent' | 'paid' | 'disputed' | 'canceled' | 'refunded'
+	status?: 'scheduled' | 'pending' | 'sent' | 'paid' | 'disputed' | 'canceled' | 'refunded',
+	supabaseClient?: SupabaseClient
 ): Promise<BillWithBooking[]> {
-	let query = supabase
+	const client = supabaseClient || supabase
+	let query = client
 		.from('bills')
 		.select(
 			`
@@ -350,9 +356,11 @@ export async function getBillsWithBookings(
  */
 export async function getBillsByStatus(
 	status: 'scheduled' | 'pending' | 'sent' | 'paid' | 'disputed' | 'canceled' | 'refunded',
-	userId?: string
+	userId?: string,
+	supabaseClient?: SupabaseClient
 ): Promise<Bill[]> {
-	let query = supabase.from('bills').select('*').eq('status', status).order('created_at', { ascending: false })
+	const client = supabaseClient || supabase
+	let query = client.from('bills').select('*').eq('status', status).order('created_at', { ascending: false })
 
 	if (userId) {
 		query = query.eq('user_id', userId)
@@ -404,8 +412,9 @@ export async function updateBillStatus(
  * @returns Promise<Bill> - The updated bill object
  * @throws Error if update fails or bill not found
  */
-export async function markBillAsSent(billId: string): Promise<Bill> {
-	const { data, error } = await supabase
+export async function markBillAsSent(billId: string, supabaseClient?: SupabaseClient): Promise<Bill> {
+	const client = supabaseClient || supabase
+	const { data, error } = await client
 		.from('bills')
 		.update({
 			status: 'sent',
@@ -495,13 +504,18 @@ export async function markBillAsRefunded(
  * @returns Promise<Bill> - The updated bill object
  * @throws Error if update fails or bill not found
  */
-export async function markBillAsDisputed(billId: string, notes?: string): Promise<Bill> {
+export async function markBillAsDisputed(
+	billId: string,
+	notes?: string,
+	supabaseClient?: SupabaseClient
+): Promise<Bill> {
+	const client = supabaseClient || supabase
 	const updateData: any = { status: 'disputed' }
 	if (notes) {
 		updateData.notes = notes
 	}
 
-	const { data, error } = await supabase.from('bills').update(updateData).eq('id', billId).select().single()
+	const { data, error } = await client.from('bills').update(updateData).eq('id', billId).select().single()
 
 	if (error) throw error
 	return data
@@ -516,13 +530,18 @@ export async function markBillAsDisputed(billId: string, notes?: string): Promis
  * @returns Promise<Bill> - The updated bill object
  * @throws Error if update fails or bill not found
  */
-export async function cancelBill(billId: string, notes?: string): Promise<Bill> {
+export async function cancelBill(
+	billId: string,
+	notes?: string,
+	supabaseClient?: SupabaseClient
+): Promise<Bill> {
+	const client = supabaseClient || supabase
 	const updateData: any = { status: 'canceled' }
 	if (notes) {
 		updateData.notes = notes
 	}
 
-	const { data, error } = await supabase.from('bills').update(updateData).eq('id', billId).select().single()
+	const { data, error } = await client.from('bills').update(updateData).eq('id', billId).select().single()
 
 	if (error) throw error
 	return data
@@ -593,8 +612,13 @@ export async function cancelBillsForBookings(
  * @returns Promise<Bill> - The updated bill object
  * @throws Error if update fails or bill not found
  */
-export async function updateBillNotes(billId: string, notes: string): Promise<Bill> {
-	const { data, error } = await supabase.from('bills').update({ notes }).eq('id', billId).select().single()
+export async function updateBillNotes(
+	billId: string,
+	notes: string,
+	supabaseClient?: SupabaseClient
+): Promise<Bill> {
+	const client = supabaseClient || supabase
+	const { data, error } = await client.from('bills').update({ notes }).eq('id', billId).select().single()
 
 	if (error) throw error
 	return data

@@ -18,7 +18,7 @@
  * - Public profile data can be accessed via username for booking pages
  */
 
-import { createClient as createSupabaseClient } from '@/lib/supabase/client'
+import { createLazyClient as createSupabaseClient } from '@/lib/supabase/client'
 import type { SupabaseClient } from '@supabase/supabase-js'
 const supabase = createSupabaseClient()
 
@@ -135,9 +135,10 @@ export async function getProfileByUsername(username: string, supabaseClient?: Su
  * @returns Promise<UserProfileWithSchedule> - Combined profile and schedule data
  * @throws Error if profile not found, schedule not found, or database error
  */
-export async function getUserProfileAndScheduleByUsername(username: string) {
+export async function getUserProfileAndScheduleByUsername(username: string, supabaseClient?: SupabaseClient) {
+	const client = supabaseClient || supabase
 	// First query: Get the basic profile data using the unique username
-	const { data: profile, error: profileError } = await supabase
+	const { data: profile, error: profileError } = await client
 		.from('profiles')
 		.select('*')
 		.eq('username', username)
@@ -146,7 +147,7 @@ export async function getUserProfileAndScheduleByUsername(username: string) {
 	if (profileError) throw profileError
 
 	// Second query: Get the associated schedule using the profile's user_id
-	const { data: schedule, error: scheduleError } = await supabase
+	const { data: schedule, error: scheduleError } = await client
 		.from('schedules')
 		.select('*')
 		.eq('user_id', profile.id)
@@ -171,12 +172,17 @@ export async function getUserProfileAndScheduleByUsername(username: string) {
  * @param currentUsername - The user's current username (optional, for updates)
  * @returns Promise<boolean> - true if username is available, false if taken
  */
-export async function validateUsername(username: string, currentUsername?: string | null) {
+export async function validateUsername(
+	username: string,
+	currentUsername?: string | null,
+	supabaseClient?: SupabaseClient
+) {
 	// If the username is the same as current, it's always valid (no change)
 	if (username === currentUsername) return true
 
+	const client = supabaseClient || supabase
 	// Check if any other user has this username
-	const { data, error } = await supabase.from('profiles').select('username').eq('username', username).single()
+	const { data, error } = await client.from('profiles').select('username').eq('username', username).single()
 
 	// PGRST116 error code means "no rows found" - username is available
 	if (error?.code === 'PGRST116') {
@@ -198,16 +204,26 @@ export async function validateUsername(username: string, currentUsername?: strin
  * @param profileData - Partial profile data to update (only changed fields)
  * @throws Error if update fails or user doesn't have permission
  */
-export async function updateProfile(userId: string, profileData: Partial<Profile>) {
-	const { error } = await supabase
+export async function updateProfile(
+	userId: string,
+	profileData: Partial<Profile>,
+	supabaseClient?: SupabaseClient
+) {
+	const client = supabaseClient || supabase
+	const { error } = await client
 		.from('profiles')
 		.upsert([{ id: userId, ...(profileData as any) }], { onConflict: 'id' })
 	if (error) throw error
 }
 
 /** Updates an existing profile without attempting to insert missing required fields. */
-export async function updateDefaultBookingMode(userId: string, mode: 'online' | 'in_person') {
-	const { error } = await supabase
+export async function updateDefaultBookingMode(
+	userId: string,
+	mode: 'online' | 'in_person',
+	supabaseClient?: SupabaseClient
+) {
+	const client = supabaseClient || supabase
+	const { error } = await client
 		.from('profiles')
 		.update({ default_booking_mode: mode })
 		.eq('id', userId)

@@ -18,20 +18,21 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { CalendarDisconnectedError } from '@/lib/calendar/connection-status'
 import { getUserCalendarTokens, updateUserCalendarTokens, deleteUserCalendarTokens } from '../db/calendar-tokens'
 
-const clientId = process.env.GOOGLE_CLIENT_ID_CALENDAR
-const clientSecret = process.env.GOOGLE_CLIENT_SECRET_CALENDAR
-const redirectUri = `${process.env.NEXT_PUBLIC_BASE_URL}/api/auth/callback/calendar`
-
-if (!clientId || !clientSecret || !process.env.NEXT_PUBLIC_BASE_URL) {
-	console.error('Missing Google Calendar environment variables', {
-		clientId: !!clientId,
-		clientSecret: !!clientSecret,
-		baseUrl: process.env.NEXT_PUBLIC_BASE_URL
-	})
-	throw new Error('Missing Google Calendar environment variables')
-}
-
 export function createOAuthClient() {
+	const clientId = process.env.GOOGLE_CLIENT_ID_CALENDAR
+	const clientSecret = process.env.GOOGLE_CLIENT_SECRET_CALENDAR
+	const baseUrl = process.env.NEXT_PUBLIC_BASE_URL
+
+	if (!clientId || !clientSecret || !baseUrl) {
+		console.error('Missing Google Calendar environment variables', {
+			clientId: !!clientId,
+			clientSecret: !!clientSecret,
+			baseUrl
+		})
+		throw new Error('Missing Google Calendar environment variables')
+	}
+
+	const redirectUri = `${baseUrl}/api/auth/callback/calendar`
 	return new google.auth.OAuth2(clientId, clientSecret, redirectUri)
 }
 
