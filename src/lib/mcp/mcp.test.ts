@@ -186,6 +186,8 @@ test('MCP Streamable HTTP server initializes, lists tools, redacts client PII, a
 	assert.equal(initResp.status, 200)
 	const initJson = await initResp.json()
 	assert.equal(initJson.result.serverInfo.name, 'coco-scheduling')
+	assert.equal(initJson.result.serverInfo.title, 'Coco')
+	assert.equal(initJson.result.serverInfo.icons?.[0]?.src, 'https://app.coco.es/coco-logo-small.png')
 
 	// 2. tools/list
 	const listResp = await handleMcpHttpRequest(
