@@ -17,6 +17,7 @@ import {
 	formatCurrency
 } from '@/lib/db/dashboard-stats'
 import { computeMonthlySlots } from '@/lib/calendar/availability-orchestration'
+import { CalendarDisconnectedError } from '@/lib/calendar/connection-status'
 import { resolveBookingBillingDefaults } from '@/lib/bookings/billing-resolver'
 import { orchestrateBookingCreation } from '@/lib/bookings/booking-orchestration-service'
 import {
@@ -252,7 +253,7 @@ export function registerCocoMcpTools(server: McpServer, ctx: McpAuthContext, ove
 		{
 			title: 'List Bookings',
 			description:
-				'Lists bookings for the authenticated practitioner with associated bill status. Supports filtering by date range (ISO 8601), status, client ID, client name search, and archived visibility.',
+				'Lists bookings for the authenticated practitioner with associated bill status. Supports filtering by date range (ISO 8601), status, client ID, client name search, and archived visibility. When both startDate and endDate are provided, all bookings in that range are returned; otherwise results are paginated via limit/offset and hasMore indicates if additional pages exist.',
 			inputSchema: {
 				startDate: z.string().optional().describe('Inclusive ISO 8601 start timestamp (e.g. 2026-12-01T00:00:00Z)'),
 				endDate: z.string().optional().describe('Inclusive ISO 8601 end timestamp (e.g. 2026-12-31T23:59:59Z)'),
@@ -284,14 +285,15 @@ export function registerCocoMcpTools(server: McpServer, ctx: McpAuthContext, ove
 					ctx.supabase
 				)
 				const bookings = result.bookings.map(sanitizeBookingRecord)
-				const totalCount = result.total ?? bookings.length
 				return {
 					payload: {
 						bookings,
-						totalCount,
-						hasMore: result.hasMore
+						returnedCount: bookings.length,
+						hasMore: result.hasMore,
+						nextOffset: result.hasMore ? args.offset + bookings.length : null,
+						...(result.total !== undefined ? { totalCount: result.total } : {})
 					},
-					summary: `Listed ${bookings.length} bookings (total ${totalCount})`
+					summary: `Listed ${bookings.length} bookings (hasMore=${result.hasMore})`
 				}
 			})
 	)
@@ -472,13 +474,24 @@ export function registerCocoMcpTools(server: McpServer, ctx: McpAuthContext, ove
 					}
 				}
 
-				const result = await deps.computeMonthlySlots({
-					userId: ctx.userId,
-					monthIso: `${month}-01T00:00:00Z`,
-					tz: timezone,
-					durationMin: effectiveDuration,
-					supabase: ctx.supabase
-				})
+				let result
+				try {
+					result = await deps.computeMonthlySlots({
+						userId: ctx.userId,
+						monthIso: `${month}-01T00:00:00Z`,
+						tz: timezone,
+						durationMin: effectiveDuration,
+						supabase: ctx.supabase
+					})
+				} catch (err) {
+					if (err instanceof CalendarDisconnectedError) {
+						throw new BookingServiceError(
+							'INVALID_STATE',
+							'Google Calendar is not connected or its authorization expired. Please reconnect Google Calendar in Coco Settings -> Calendario before checking availability.'
+						)
+					}
+					throw err
+				}
 
 				if (date) {
 					const daySlots = result.slotsByDay[date] || []

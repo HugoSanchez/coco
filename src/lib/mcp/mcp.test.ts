@@ -6,6 +6,7 @@ import { buildProtectedResourceMetadata } from '@/lib/mcp/oauth-metadata'
 import { authenticateMcpRequest, extractClientIdFromJwt, type McpAuthContext } from '@/lib/mcp/auth'
 import { handleMcpHttpRequest } from '@/lib/mcp/server'
 import { BookingServiceError } from '@/lib/bookings/errors'
+import { CalendarDisconnectedError } from '@/lib/calendar/connection-status'
 
 const MCP_HEADERS = {
 	'Content-Type': 'application/json',
@@ -161,7 +162,11 @@ test('MCP Streamable HTTP server initializes, lists tools, redacts client PII, a
 			willIssueCreditNote: true,
 			rectifiedInvoiceId: 'inv-1',
 			rectifiedInvoiceNumber: '2026-12-9'
-		})
+		}),
+		getUserDefaultBillingSettings: async () => null,
+		computeMonthlySlots: async () => {
+			throw new CalendarDisconnectedError('Calendar tokens not found')
+		}
 	}
 
 	// 1. initialize
@@ -274,4 +279,25 @@ test('MCP Streamable HTTP server initializes, lists tools, redacts client PII, a
 	assert.equal(unpaidPayload.rectifiedInvoiceNumber, '2026-12-9')
 	assert.equal(auditEntries.at(-1).dryRun, true)
 	assert.equal(auditEntries.at(-1).toolName, 'mark_booking_unpaid')
+
+	// 6. tools/call get_available_slots maps CalendarDisconnectedError to actionable INVALID_STATE
+	const slotsResp = await handleMcpHttpRequest(
+		new Request('https://app.coco.es/api/mcp', {
+			method: 'POST',
+			headers: MCP_HEADERS,
+			body: JSON.stringify({
+				jsonrpc: '2.0',
+				id: 6,
+				method: 'tools/call',
+				params: { name: 'get_available_slots', arguments: { month: '2027-01' } }
+			})
+		}),
+		ctx,
+		deps
+	)
+	const slotsJson = await slotsResp.json()
+	assert.equal(slotsJson.result.isError, true)
+	const slotsErr = JSON.parse(slotsJson.result.content[0].text)
+	assert.equal(slotsErr.code, 'INVALID_STATE')
+	assert.ok(slotsErr.message.includes('Google Calendar'))
 })
