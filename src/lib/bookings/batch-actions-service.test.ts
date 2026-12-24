@@ -3,10 +3,15 @@ import assert from 'node:assert/strict'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
 	batchCancelBookingsAction,
-	batchMarkBookingsPaidAction
+	batchMarkBookingsPaidAction,
+	batchMarkBookingsUnpaidAction
 } from '@/lib/bookings/batch-actions-service'
 import { BookingServiceError } from '@/lib/bookings/errors'
-import type { CancelBookingResult, MarkBookingPaidResult } from '@/lib/bookings/booking-actions-service'
+import type {
+	CancelBookingResult,
+	MarkBookingPaidResult,
+	MarkBookingUnpaidResult
+} from '@/lib/bookings/booking-actions-service'
 
 const dummySupabase = {} as SupabaseClient
 
@@ -178,6 +183,55 @@ test('batchMarkBookingsPaidAction summarizes totals, skips already-paid, and iso
 			['b-2', 'succeeded'],
 			['b-3', 'skipped'],
 			['b-4', 'failed']
+		]
+	)
+})
+
+test('batchMarkBookingsUnpaidAction counts credit notes, skips already-unpaid, and isolates Stripe errors', async () => {
+	const result = await batchMarkBookingsUnpaidAction(
+		{
+			bookingIds: ['b-manual', 'b-unpaid', 'b-stripe'],
+			userId: 'user-1',
+			reason: 'Corrección manual'
+		},
+		dummySupabase,
+		{
+			markUnpaid: async ({ bookingId }): Promise<MarkBookingUnpaidResult> => {
+				if (bookingId === 'b-manual') {
+					return {
+						success: true,
+						dryRun: false,
+						alreadyUnpaid: false,
+						message: 'Marked unpaid with credit note',
+						booking: { id: bookingId },
+						bill: { amount: 60, currency: 'EUR' } as any,
+						willIssueCreditNote: true,
+						creditNoteId: 'cn-1',
+						rectifiedInvoiceId: 'inv-1'
+					}
+				}
+				if (bookingId === 'b-unpaid') {
+					throw new BookingServiceError('INVALID_STATE', 'Bill is already unpaid')
+				}
+				throw new BookingServiceError(
+					'INVALID_STATE',
+					'Stripe-paid bookings cannot be marked unpaid; process a refund instead'
+				)
+			}
+		}
+	)
+
+	assert.equal(result.succeeded, 1)
+	assert.equal(result.skipped, 1)
+	assert.equal(result.failed, 1)
+	assert.equal(result.creditNotesCount, 1)
+	assert.equal(result.totalAmount, 60)
+	assert.deepEqual(
+		result.results.map((r) => [r.bookingId, r.status]),
+		[
+			['b-manual', 'succeeded'],
+			['b-unpaid', 'skipped'],
+			['b-stripe', 'failed']
 		]
 	)
 })

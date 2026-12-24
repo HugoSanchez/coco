@@ -89,11 +89,11 @@ export default function Header() {
 	/**
 	 * Handles user sign out
 	 *
-	 * Signs out the current user from Supabase authentication
-	 * and redirects to login page (handled by UserContext)
+	 * Uses local scope so signing out of the web app does not revoke active
+	 * OAuth 2.1 sessions for connected AI assistants (ChatGPT / Claude MCP).
 	 */
 	const handleSignOut = async () => {
-		await supabase.auth.signOut()
+		await supabase.auth.signOut({ scope: 'local' })
 	}
 
 	if (isLandingPage) {

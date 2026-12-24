@@ -15,7 +15,11 @@ export const metadata: Metadata = {
 	title: 'Coco App - Software de facturación y agenda para profesionales de la salud',
 	description: 'Coco es la plataforma de gestión de agenda y cobro de honorarios que tu consulta online necesita',
 	icons: {
-		icon: '/favicon.ico'
+		icon: [
+			{ url: '/favicon.ico' },
+			{ url: '/coco-logo-small.png', type: 'image/png', sizes: '264x265' }
+		],
+		apple: '/coco-logo-small.png'
 	},
 	openGraph: {
 		title: 'Coco App',

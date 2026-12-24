@@ -1,24 +1,36 @@
 'use client'
-import { useEffect } from 'react'
-import { useRouter } from 'next/navigation'
+
+import { Suspense, useEffect } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useUser } from '@/contexts/UserContext'
 import LoginForm from '@/components/LoginForm'
+import { sanitizeRedirectPath } from '@/lib/auth/redirect'
 
-export default function Login() {
+function LoginContent() {
 	const { user } = useUser()
 	const router = useRouter()
+	const searchParams = useSearchParams()
+	const redirectTo = sanitizeRedirectPath(searchParams.get('redirectTo') || searchParams.get('next'))
 
 	useEffect(() => {
 		if (user) {
-			router.replace('/dashboard')
+			router.replace(redirectTo || '/dashboard')
 		}
-	}, [user, router])
+	}, [user, router, redirectTo])
 
 	if (user) return null
 
 	return (
 		<div className="w-full h-screen flex items-center justify-center">
-			<LoginForm />
+			<LoginForm redirectTo={redirectTo} />
 		</div>
+	)
+}
+
+export default function Login() {
+	return (
+		<Suspense fallback={<div className="w-full h-screen flex items-center justify-center" />}>
+			<LoginContent />
+		</Suspense>
 	)
 }

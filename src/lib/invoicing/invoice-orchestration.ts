@@ -81,7 +81,9 @@ export async function createCreditNoteForInvoice(
 		})
 		.eq('id', credit.id)
 	const issued = await issueCreditNote(credit.id, params.userId, new Date(), supabase)
-	await generateAndStoreInvoicePdf(issued.id)
+	try {
+		await generateAndStoreInvoicePdf(issued.id)
+	} catch (_) {}
 	return issued.id
 }
 
